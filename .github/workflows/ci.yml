@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    name: Static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell scripts (shellcheck)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -x scripts/*.sh
+
+      - name: Python syntax
+        run: |
+          python3 -m py_compile scripts/collect_daemon.py
+          echo "collect_daemon.py compiles"
+
+      - name: GJS file syntax
+        run: |
+          node --check extension/extension.js
+          node --check extension/widget.js
+
+      - name: JSON validity
+        run: |
+          python3 -m json.tool extension/metadata.json > /dev/null
+          python3 -m json.tool config/settings.json.example > /dev/null
+
+      - name: Extension metadata sanity
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          meta = json.loads(pathlib.Path("extension/metadata.json").read_text())
+          for key in ("uuid", "name", "description", "shell-version"):
+              if not meta.get(key):
+                  sys.exit(f"metadata.json missing {key}")
+          if meta["uuid"] != "hw-monitor-widget@userpowers.local":
+              sys.exit("unexpected uuid")
+          print("metadata ok:", meta["uuid"], meta["shell-version"])
+          PY
+
+      - name: systemd unit sanity
+        run: |
+          grep -q "Description=" systemd/hw-monitor-collect.service
+          grep -q "ExecStart=" systemd/hw-monitor-collect.service
+          echo "unit file looks sane"

@@ -1,10 +1,20 @@
 # HW Monitor Widget
 
+[![CI](https://github.com/algisbernatovics/hw-monitor-widget/actions/workflows/ci.yml/badge.svg)](https://github.com/algisbernatovics/hw-monitor-widget/actions/workflows/ci.yml)
+
 A GNOME Wayland panel for CPU, RAM, NVIDIA GPUs, disks, and network throughput. A user service samples the hardware. The Shell extension only draws the result.
 
 GNOME 49–50. Wayland. NVIDIA and `lm-sensors` are optional.
 
 ![HW Monitor Widget on a desktop with a CPU, two NVIDIA GPUs, disks, and network sparklines](docs/screenshot.jpg)
+
+## Status and scope
+
+- **Personal project, built for my own desktop** while running local AI models; imported to GitHub as a cleaned-up snapshot rather than live development history.
+- **Not published on extensions.gnome.org.** Install from source with the script below — `gnome-extensions install` handles the zip.
+- **Targets GNOME Shell 49 and 50 only** (declared in `metadata.json`). Older releases refuse to load it and would need code changes; GNOME 46–48 era APIs differ.
+- Verified on Ubuntu with GNOME 49/50 on Wayland, an RTX 3080 plus a GTX 1080. Other NVIDIA drivers should work, but only this pairing is tested.
+- CI checks shell scripts (`shellcheck`), Python syntax, GJS file syntax, and JSON validity — not runtime behaviour, which needs a live GNOME session.
 
 ## Why I built it
 
