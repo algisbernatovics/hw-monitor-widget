@@ -6,7 +6,7 @@ A GNOME Wayland panel for CPU, RAM, NVIDIA GPUs, disks, and network throughput. 
 
 GNOME 49–50. Wayland. NVIDIA and `lm-sensors` are optional.
 
-![HW Monitor Widget panel updating: CPU load and temperature, two NVIDIA GPUs, disk fill and network sparklines](docs/panel-demo.gif)
+<img src="docs/panel-demo-2x.gif" width="380" alt="HW Monitor Widget panel updating: CPU load and temperature, two NVIDIA GPUs, disk fill and network sparklines">
 
 *8-second capture: values refresh every 2 seconds, the panel never blocks the desktop.*
 
@@ -150,7 +150,7 @@ gnome-extensions info hw-monitor-widget@userpowers.local
 | `scripts/enable-hw-monitor-widget.sh` | Login enable |
 | `systemd/hw-monitor-collect.service` | User service template |
 | `config/settings.json.example` | Default config |
-| `docs/panel-demo.gif` | 8-second panel capture used at the top of this README |
+| `docs/panel-demo-2x.gif` | 8-second panel capture (rendered 2x, shown at 380 px) used at the top of this README |
 | `docs/screenshot.jpg` | Static screenshot (release notes / previews) |
 
 ## License
