@@ -62,7 +62,7 @@ hw-monitor-widget@userpowers.local
 - `python3`, `zip`, and `systemd --user`
 - Optional: NVIDIA driver and `nvidia-smi`, for the GPU blocks
 - Optional: `lm-sensors` (`sudo apt install lm-sensors`), for CPU and NVMe temperatures
-- Optional: JetBrains Mono, which the panel CSS names as its font
+- Optional: JetBrains Mono for the classic theme, plus Ubuntu Sans and JetBrains Mono for the telemetry theme (Alata, Instrument Sans, and Source Code Pro are used when installed)
 
 The extension declares `shell-version` 49 and 50. Older Shell releases will refuse to load it.
 
@@ -92,6 +92,7 @@ Edit `~/.config/hw-monitor-widget/settings.json`. The example in `config/setting
 | --- | --- |
 | `net_interface` | NIC for the throughput graphs. `""` or `"auto"` detects one. |
 | `refresh_seconds` | Collector interval. Minimum 1. |
+| `theme` | `"classic"` (default) or `"telemetry"` for the grouped redesign. |
 | `cpu_title` | Heading of the CPU section. |
 | `gpu_titles` | One heading per GPU, in `nvidia-smi` index order. The length of this list is how many GPUs are queried. |
 | `mounts` | Objects `{ "path", "label" }` for each disk row. The path must already be mounted. |
@@ -117,6 +118,25 @@ gnome-extensions enable hw-monitor-widget@userpowers.local
 ```
 
 The top-bar icon toggles the panel. On GNOME 50 the extension replaces the default panel-button click, which would otherwise open an empty menu. While hidden, the panel is removed from Shell chrome, so Overview cannot force it back on.
+
+## Themes
+
+`classic` is the default compact panel. `telemetry` groups the readings into five
+bordered modules with cyan temperature pills and side-by-side network sparklines.
+It is designed for `bar_width: 420` and `bar_height: 8`.
+
+Set the theme only in your local `~/.config/hw-monitor-widget/settings.json`. That
+file is outside the repo and the installer will not overwrite it:
+
+```json
+"theme": "telemetry",
+"bar_width": 420,
+"bar_height": 8
+```
+
+Disable and enable the extension after changing themes. The telemetry theme uses
+Alata, Instrument Sans, and Source Code Pro when installed; otherwise it falls
+back to Ubuntu Sans and JetBrains Mono.
 
 ## Check that it is running
 

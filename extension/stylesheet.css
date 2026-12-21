@@ -86,3 +86,177 @@
 .hw-monitor-widget .net-graphs {
     overflow: hidden;
 }
+
+/* Telemetry theme, based on the Stitch "GNOME Telemetry" redesign. */
+.hw-monitor-widget.telemetry {
+    font-family: "Instrument Sans", "Ubuntu Sans", sans-serif;
+    font-size: 12px;
+    color: #E6EBF0;
+    spacing: 10px;
+    padding: 16px;
+    background-color: #0B0F13;
+    border: 0;
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+}
+
+.hw-monitor-widget.telemetry .t-card {
+    background-color: #141920;
+    border: 1px solid #27313D;
+    border-radius: 8px;
+    padding: 16px;
+    spacing: 12px;
+}
+
+.hw-monitor-widget.telemetry .t-header {
+    spacing: 10px;
+}
+
+.hw-monitor-widget.telemetry .t-header-row {
+    spacing: 8px;
+}
+
+.hw-monitor-widget.telemetry .t-header-right {
+    spacing: 8px;
+}
+
+.hw-monitor-widget.telemetry .t-freq {
+    spacing: 4px;
+}
+
+.hw-monitor-widget.telemetry .t-divider {
+    height: 1px;
+    min-height: 1px;
+    background-color: #27313D;
+}
+
+.hw-monitor-widget.telemetry .t-title {
+    font-family: "Alata", "Ubuntu Sans", sans-serif;
+    font-size: 13px;
+    font-weight: bold;
+    color: #0BDAF7;
+}
+
+.hw-monitor-widget.telemetry .t-label-sm,
+.hw-monitor-widget.telemetry .t-label-md {
+    font-family: "Instrument Sans", "Ubuntu Sans", sans-serif;
+    font-size: 12px;
+    color: #8E9AA6;
+}
+
+.hw-monitor-widget.telemetry .t-metric-sm {
+    font-family: "Source Code Pro", "JetBrains Mono", monospace;
+    font-size: 12px;
+    color: #E6EBF0;
+}
+
+.hw-monitor-widget.telemetry .t-metric-md {
+    font-family: "Source Code Pro", "JetBrains Mono", monospace;
+    font-size: 13px;
+    color: #E6EBF0;
+}
+
+.hw-monitor-widget.telemetry .t-metric-lg {
+    font-family: "Source Code Pro", "JetBrains Mono", monospace;
+    font-size: 18px;
+    font-weight: bold;
+    color: #E6EBF0;
+}
+
+.hw-monitor-widget.telemetry .t-cyan {
+    color: #0BDAF7;
+}
+
+.hw-monitor-widget.telemetry .t-magenta {
+    color: #FF4B8B;
+}
+
+.hw-monitor-widget.telemetry .t-pill {
+    background-color: #00363E;
+    border: 1px solid #27313D;
+    border-radius: 4px;
+    padding: 4px 8px;
+    spacing: 4px;
+}
+
+.hw-monitor-widget.telemetry .t-pill-hot {
+    background-color: #3F001A;
+}
+
+.hw-monitor-widget.telemetry .t-pill-dot {
+    width: 6px;
+    height: 6px;
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 3px;
+    background-color: #0BDAF7;
+}
+
+.hw-monitor-widget.telemetry .t-pill-dot-hot {
+    background-color: #FF4B8B;
+}
+
+.hw-monitor-widget.telemetry .t-pill-text {
+    font-family: "Source Code Pro", "JetBrains Mono", monospace;
+    font-size: 12px;
+    color: #A3EEFF;
+}
+
+.hw-monitor-widget.telemetry .t-pill-text-hot {
+    color: #FFD9E0;
+}
+
+.hw-monitor-widget.telemetry .t-body-cpu {
+    spacing: 10px;
+}
+
+.hw-monitor-widget.telemetry .t-body-gpu,
+.hw-monitor-widget.telemetry .t-body-storage {
+    spacing: 12px;
+}
+
+.hw-monitor-widget.telemetry .t-metric-group {
+    spacing: 8px;
+}
+
+.hw-monitor-widget.telemetry .t-metric-row,
+.hw-monitor-widget.telemetry .t-row-left,
+.hw-monitor-widget.telemetry .t-fan-power,
+.hw-monitor-widget.telemetry .t-net-body {
+    spacing: 8px;
+}
+
+.hw-monitor-widget.telemetry .t-meter {
+    height: 8px;
+    min-height: 8px;
+}
+
+.hw-monitor-widget.telemetry .t-cell {
+    background-color: #1B222C;
+    border-radius: 4px;
+    padding: 10px;
+    spacing: 4px;
+}
+
+.hw-monitor-widget.telemetry .t-drive-name {
+    font-family: "Instrument Sans", "Ubuntu Sans", sans-serif;
+    font-size: 14px;
+    font-weight: bold;
+    color: #E6EBF0;
+}
+
+.hw-monitor-widget.telemetry .t-net-cell {
+    background-color: #1B222C;
+    border: 1px solid #27313D;
+    border-radius: 4px;
+    padding: 12px;
+    spacing: 10px;
+}
+
+.hw-monitor-widget.telemetry .t-net-head {
+    spacing: 4px;
+}
+
+.hw-monitor-widget.telemetry .t-graph {
+    height: 56px;
+    min-height: 56px;
+}

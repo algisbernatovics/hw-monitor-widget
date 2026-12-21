@@ -1,6 +1,7 @@
 {
   "net_interface": "",
   "refresh_seconds": 2,
+  "theme": "classic",
   "bar_width": 336,
   "gap_x": 0,
   "gap_y": 0,

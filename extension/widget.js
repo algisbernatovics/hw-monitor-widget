@@ -77,6 +77,10 @@ const CONFIG_PATH = GLib.build_filenamev([
     'settings.json',
 ]);
 
+function normalizeTheme(value) {
+    return String(value ?? '').trim().toLowerCase() === 'telemetry' ? 'telemetry' : 'classic';
+}
+
 function readJsonConfig() {
     const defaults = {
         bar_width: 336,
@@ -89,13 +93,22 @@ function readJsonConfig() {
         auto_hide_when_focused: false,
         panel_corner: 'top-right',
         show_nvme_temp: true,
+        theme: 'classic',
         user_hidden: false,
     };
     try {
         const file = Gio.File.new_for_path(CONFIG_PATH);
         const [, contents] = file.load_contents(null);
         const data = JSON.parse(new TextDecoder().decode(contents));
-        return {...defaults, ...data};
+        const theme = normalizeTheme(data.theme);
+        const merged = {...defaults, ...data, theme};
+        if (theme === 'telemetry') {
+            if (data.bar_width === undefined)
+                merged.bar_width = 420;
+            if (data.bar_height === undefined)
+                merged.bar_height = 8;
+        }
+        return merged;
     } catch (_e) {
         return defaults;
     }
@@ -262,13 +275,13 @@ function makeSplitRow(leftLabel, leftValueText, rightText) {
     return {box, left, right};
 }
 
-function rgbaFromHex(hex) {
+function rgbaFromHex(hex, alpha = 1.0) {
     const h = hex.replace('#', '');
     return [
         parseInt(h.substring(0, 2), 16) / 255,
         parseInt(h.substring(2, 4), 16) / 255,
         parseInt(h.substring(4, 6), 16) / 255,
-        1.0,
+        alpha,
     ];
 }
 
@@ -395,9 +408,556 @@ class MountBlock {
     }
 }
 
+const TELEMETRY_PANEL_PAD = 16;
+const TELEMETRY_CARD_PAD = 16;
+const TELEMETRY_CARD_BORDER = 1;
+const TELEMETRY_CELL_GAP = 8;
+const TELEMETRY_NET_PAD = 12;
+const TELEMETRY_NET_GAP = 8;
+
+const TELEMETRY_TRACK_RGBA = rgbaFromHex('#222B36');
+const TELEMETRY_FILL_RGBA = rgbaFromHex('#FF4B8B');
+const TELEMETRY_BASELINE_RGBA = rgbaFromHex('#27313D');
+
+function formatCpuTemp(temp) {
+    if (temp === null || temp === undefined || temp === '' || temp === 'N/A')
+        return 'N/A';
+    const text = String(temp).trim();
+    if (text.includes('°'))
+        return text.replace(/\s*°C$/, ' °C');
+    return `${text} °C`;
+}
+
+function formatGpuTemp(temp) {
+    if (temp === null || temp === undefined || temp === '' || temp === 'N/A')
+        return 'N/A';
+    const text = String(temp).trim();
+    return text.includes('°') ? text : `${text}°C`;
+}
+
+function formatNvmeTemp(temp) {
+    if (temp === null || temp === undefined || temp === '' || temp === 'N/A')
+        return 'NVMe N/A';
+    const text = String(temp).trim();
+    return text.startsWith('NVMe') ? text : `NVMe ${text}`;
+}
+
+function formatFan(fan) {
+    if (fan === null || fan === undefined || String(fan).trim() === '' || fan === 'N/A')
+        return 'N/A';
+    return `${String(fan).trim()}%`;
+}
+
+function formatPower(power) {
+    if (power === null || power === undefined || String(power).trim() === '' || power === 'N/A')
+        return 'N/A';
+    return `${String(power).trim()} W`;
+}
+
+function tempIsHot(temp) {
+    const n = Number.parseFloat(String(temp ?? '').replace(/[^0-9.]/g, ''));
+    return Number.isFinite(n) && n > 80;
+}
+
+function traceRoundedRect(cr, x, y, w, h, radius) {
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    if (r <= 0) {
+        cr.rectangle(x, y, w, h);
+        return;
+    }
+    cr.newSubPath();
+    cr.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
+    cr.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
+    cr.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
+    cr.arc(x + r, y + r, r, Math.PI, 1.5 * Math.PI);
+    cr.closePath();
+}
+
+function makeTelemetryMeter(width, height) {
+    const area = new St.DrawingArea({
+        style_class: 't-meter',
+        can_focus: false,
+        reactive: false,
+        x_expand: true,
+    });
+    area._barWidth = width;
+    area._barHeight = height;
+    area._percent = 0;
+    area.set_size(width, height);
+    area.connect('repaint', () => {
+        const cr = area.get_context();
+        let [w, h] = area.get_size();
+        if (w < 1)
+            w = area._barWidth;
+        if (h < 1)
+            h = area._barHeight;
+        cr.setSourceRGBA(...TELEMETRY_TRACK_RGBA);
+        traceRoundedRect(cr, 0, 0, w, h, 2);
+        cr.fill();
+        const fillW = (w * area._percent) / 100;
+        if (fillW >= 0.5) {
+            cr.setSourceRGBA(...TELEMETRY_FILL_RGBA);
+            traceRoundedRect(cr, 0, 0, fillW, h, 2);
+            cr.fill();
+        }
+    });
+    area.queue_repaint();
+    return area;
+}
+
+function makeTelemetrySparkGraph(width, height, hexColor) {
+    const history = Array.from({length: 60}, () => 0);
+    const area = new St.DrawingArea({
+        style_class: 't-graph',
+        can_focus: false,
+        reactive: false,
+    });
+    area._graphWidth = width;
+    area._graphHeight = height;
+    area.set_size(width, height);
+    const [r, g, b] = rgbaFromHex(hexColor);
+    area.clip_to_allocation = true;
+    area.connect('repaint', () => {
+        const cr = area.get_context();
+        let [w, h] = area.get_size();
+        if (w < 1)
+            w = area._graphWidth;
+        if (h < 1)
+            h = area._graphHeight;
+        cr.save();
+        cr.rectangle(0, 0, w, h);
+        cr.clip();
+
+        const mid = Math.round(h / 2) + 0.5;
+        cr.setSourceRGBA(...TELEMETRY_BASELINE_RGBA);
+        cr.setLineWidth(1);
+        cr.setDash([2, 2], 0);
+        cr.moveTo(0, mid);
+        cr.lineTo(w, mid);
+        cr.stroke();
+        cr.setDash([], 0);
+
+        const max = Math.max(...history, 1);
+        const last = history.length - 1;
+        const points = history.map((value, index) => [
+            last > 0 ? (index / last) * (w - 1) : 0,
+            h - 2 - (value / max) * (h - 4),
+        ]);
+
+        cr.setSourceRGBA(r, g, b, 0.18);
+        cr.moveTo(points[0][0], h);
+        for (const [x, y] of points)
+            cr.lineTo(x, y);
+        cr.lineTo(points[last][0], h);
+        cr.closePath();
+        cr.fill();
+
+        cr.setSourceRGBA(r, g, b, 1.0);
+        cr.setLineWidth(1.5);
+        cr.setLineJoin(1);
+        cr.setLineCap(1);
+        cr.moveTo(points[0][0], points[0][1]);
+        for (let i = 1; i < points.length; i++)
+            cr.lineTo(points[i][0], points[i][1]);
+        cr.stroke();
+        cr.restore();
+    });
+    area.addSample = value => {
+        history.shift();
+        history.push(Math.max(0, value));
+        area.queue_repaint();
+    };
+    area.queue_repaint();
+    return area;
+}
+
+function tLabel(text, styleClass, extra = {}) {
+    return new St.Label({text, style_class: styleClass, ...extra});
+}
+
+function tBox(vertical, styleClass, extra = {}) {
+    return new St.BoxLayout({
+        vertical,
+        style_class: styleClass,
+        x_expand: true,
+        ...extra,
+    });
+}
+
+function makeTelemetryHeader(titleText) {
+    const header = tBox(true, 't-header');
+    const row = tBox(false, 't-header-row');
+    const title = tLabel(titleText, 't-title', {
+        x_expand: true,
+        x_align: Clutter.ActorAlign.START,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    row.add_child(title);
+    header.add_child(row);
+    header.add_child(new St.Widget({
+        style_class: 't-divider',
+        x_expand: true,
+    }));
+    return {header, row, title};
+}
+
+function makeTelemetryPill() {
+    const box = new St.BoxLayout({
+        vertical: false,
+        style_class: 't-pill',
+        x_expand: false,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    const dot = new St.Widget({
+        style_class: 't-pill-dot',
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    const text = tLabel('—', 't-pill-text', {y_align: Clutter.ActorAlign.CENTER});
+    box.add_child(dot);
+    box.add_child(text);
+    return {box, dot, text};
+}
+
+function setTelemetryPillHot(pill, hot) {
+    pill.box.style_class = hot ? 't-pill t-pill-hot' : 't-pill';
+    pill.dot.style_class = hot ? 't-pill-dot t-pill-dot-hot' : 't-pill-dot';
+    pill.text.style_class = hot ? 't-pill-text t-pill-text-hot' : 't-pill-text';
+}
+
+function makeTelemetryMeterGroup(innerWidth, barHeight, labelText, valueClass) {
+    const group = tBox(true, 't-metric-group');
+    const row = tBox(false, 't-metric-row');
+    row.add_child(tLabel(labelText, 't-label-md', {
+        y_align: Clutter.ActorAlign.CENTER,
+    }));
+    const value = tLabel('—', valueClass, {
+        x_expand: true,
+        x_align: Clutter.ActorAlign.END,
+    });
+    row.add_child(value);
+    group.add_child(row);
+    const bar = makeTelemetryMeter(innerWidth, barHeight);
+    group.add_child(bar);
+    return {group, value, bar};
+}
+
+class TelemetryGpuBlock {
+    constructor(container, innerWidth, cellWidth, barHeight, sectionTitle) {
+        const card = tBox(true, 't-card');
+        const {header, row} = makeTelemetryHeader(sectionTitle);
+        this._tempPill = makeTelemetryPill();
+        row.add_child(this._tempPill.box);
+        card.add_child(header);
+
+        const body = tBox(true, 't-body-gpu');
+        const load = makeTelemetryMeterGroup(innerWidth, barHeight, 'Load', 't-metric-lg');
+        this._loadValue = load.value;
+        this._loadBar = load.bar;
+        body.add_child(load.group);
+
+        const vram = makeTelemetryMeterGroup(innerWidth, barHeight, 'VRAM', 't-metric-md');
+        this._vramValue = vram.value;
+        this._vramBar = vram.bar;
+        body.add_child(vram.group);
+
+        const fanPower = tBox(false, 't-fan-power');
+        const fanCell = new St.BoxLayout({
+            vertical: false,
+            style_class: 't-cell',
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        fanCell.set_size(cellWidth, -1);
+        fanCell.add_child(tLabel('Fan', 't-label-sm', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._fanValue = tLabel('—', 't-metric-md', {y_align: Clutter.ActorAlign.CENTER});
+        fanCell.add_child(this._fanValue);
+        fanPower.add_child(fanCell);
+
+        const powerCell = new St.BoxLayout({
+            vertical: false,
+            style_class: 't-cell',
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        powerCell.set_size(cellWidth, -1);
+        powerCell.add_child(tLabel('Power', 't-label-sm', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._powerValue = tLabel('—', 't-metric-md', {y_align: Clutter.ActorAlign.CENTER});
+        powerCell.add_child(this._powerValue);
+        fanPower.add_child(powerCell);
+        body.add_child(fanPower);
+
+        card.add_child(body);
+        container.add_child(card);
+    }
+
+    update(gpu) {
+        if (!gpu) {
+            this._loadValue.text = 'N/A';
+            setBar(this._loadBar, 0);
+            this._vramValue.text = 'N/A';
+            setBar(this._vramBar, 0);
+            this._tempPill.text.text = 'N/A';
+            setTelemetryPillHot(this._tempPill, false);
+            this._fanValue.text = 'N/A';
+            this._powerValue.text = 'N/A';
+            return;
+        }
+        this._loadValue.text = `${Math.round(gpu.load ?? 0)}%`;
+        setBar(this._loadBar, gpu.load ?? 0);
+        this._vramValue.text = gpu.vram ?? 'N/A';
+        setBar(this._vramBar, gpu.vram_pct ?? 0);
+        this._tempPill.text.text = formatGpuTemp(gpu.temp);
+        setTelemetryPillHot(this._tempPill, false);
+        this._fanValue.text = formatFan(gpu.fan);
+        this._powerValue.text = formatPower(gpu.power);
+    }
+}
+
+class TelemetryMountRow {
+    constructor(container, innerWidth, barHeight, showNvmeTemp, fallbackLabel) {
+        this._fallbackLabel = fallbackLabel || 'Disk';
+        this._showNvmeTemp = showNvmeTemp;
+        const group = tBox(true, 't-metric-group');
+        const row = tBox(false, 't-metric-row');
+        const left = tBox(false, 't-row-left', {
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._name = tLabel(this._fallbackLabel, 't-drive-name', {
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        left.add_child(this._name);
+        if (showNvmeTemp) {
+            this._nvmePill = makeTelemetryPill();
+            this._nvmePill.text.text = 'NVMe —';
+            left.add_child(this._nvmePill.box);
+        }
+        row.add_child(left);
+        this._value = tLabel('—', 't-metric-sm', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        row.add_child(this._value);
+        group.add_child(row);
+        this._bar = makeTelemetryMeter(innerWidth, barHeight);
+        group.add_child(this._bar);
+        container.add_child(group);
+    }
+
+    update(mount, nvmeTemp) {
+        const label = mount?.label ?? mount?.path ?? this._fallbackLabel;
+        this._name.text = label;
+        this._value.text = mount?.text ?? 'N/A';
+        setBar(this._bar, mount?.pct ?? 0);
+        if (this._showNvmeTemp)
+            this._nvmePill.text.text = formatNvmeTemp(nvmeTemp);
+    }
+}
+
+class TelemetryUi {
+    constructor(container, panelWidth, barHeight, cfg) {
+        this._container = container;
+        this._cfg = cfg;
+        this._barHeight = Math.max(6, Math.round(barHeight ?? 8));
+        this._contentWidth = Math.max(
+            120,
+            panelWidth - TELEMETRY_PANEL_PAD * 2,
+        );
+        this._cardInnerWidth = Math.max(
+            80,
+            this._contentWidth - TELEMETRY_CARD_PAD * 2 - TELEMETRY_CARD_BORDER * 2,
+        );
+        this._cellWidth = Math.max(
+            40,
+            Math.floor((this._cardInnerWidth - TELEMETRY_CELL_GAP) / 2),
+        );
+        this._netCardWidth = Math.max(
+            60,
+            Math.floor((this._cardInnerWidth - TELEMETRY_NET_GAP) / 2),
+        );
+        this._netInnerWidth = Math.max(
+            40,
+            this._netCardWidth - TELEMETRY_NET_PAD * 2 - TELEMETRY_CARD_BORDER * 2,
+        );
+
+        this._buildCpu();
+        this._buildGpus();
+        this._buildStorage();
+        this._buildNet();
+    }
+
+    _buildCpu() {
+        const card = tBox(true, 't-card');
+        const {header, row} = makeTelemetryHeader(this._cfg.cpu_title ?? 'CPU');
+
+        const right = tBox(false, 't-header-right', {
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const freq = tBox(false, 't-freq', {
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        freq.add_child(tLabel('Freq', 't-label-sm', {
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._cpuFreqValue = tLabel('—', 't-metric-sm', {
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        freq.add_child(this._cpuFreqValue);
+        right.add_child(freq);
+        this._cpuTempPill = makeTelemetryPill();
+        right.add_child(this._cpuTempPill.box);
+        row.add_child(right);
+        card.add_child(header);
+
+        const body = tBox(true, 't-body-cpu');
+        const load = makeTelemetryMeterGroup(
+            this._cardInnerWidth,
+            this._barHeight,
+            'Load',
+            't-metric-lg',
+        );
+        this._cpuLoadValue = load.value;
+        this._cpuBar = load.bar;
+        body.add_child(load.group);
+
+        const ram = makeTelemetryMeterGroup(
+            this._cardInnerWidth,
+            this._barHeight,
+            'RAM',
+            't-metric-md',
+        );
+        this._ramValue = ram.value;
+        this._memBar = ram.bar;
+        body.add_child(ram.group);
+
+        card.add_child(body);
+        this._container.add_child(card);
+    }
+
+    _buildGpus() {
+        const titles = this._cfg.gpu_titles ?? ['GPU 0'];
+        this._gpuBlocks = titles.map(title => new TelemetryGpuBlock(
+            this._container,
+            this._cardInnerWidth,
+            this._cellWidth,
+            this._barHeight,
+            title,
+        ));
+    }
+
+    _buildStorage() {
+        const showNvmeTemp = this._cfg.show_nvme_temp !== false;
+        const card = tBox(true, 't-card');
+        const {header} = makeTelemetryHeader('Storage');
+        card.add_child(header);
+        const body = tBox(true, 't-body-storage');
+
+        const configured = Array.isArray(this._cfg.mounts) ? this._cfg.mounts : [];
+        const count = configured.length > 0 ? configured.length : 3;
+        this._mountBlocks = [];
+        for (let i = 0; i < count; i++) {
+            const entry = configured[i];
+            const fallbackLabel = typeof entry === 'string'
+                ? entry
+                : (entry?.label ?? entry?.path ?? 'Disk');
+            this._mountBlocks.push(new TelemetryMountRow(
+                body,
+                this._cardInnerWidth,
+                this._barHeight,
+                showNvmeTemp,
+                fallbackLabel,
+            ));
+        }
+        card.add_child(body);
+        this._container.add_child(card);
+    }
+
+    _makeNetCell(labelText, valueClass, graphColor) {
+        const cell = new St.BoxLayout({
+            vertical: true,
+            style_class: 't-net-cell',
+            x_expand: false,
+        });
+        cell.set_size(this._netCardWidth, -1);
+        const head = tBox(false, 't-net-head');
+        head.add_child(tLabel(labelText, 't-label-sm', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const value = tLabel('—', valueClass, {
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        head.add_child(value);
+        cell.add_child(head);
+        const graph = makeTelemetrySparkGraph(this._netInnerWidth, 56, graphColor);
+        cell.add_child(graph);
+        return {cell, value, graph};
+    }
+
+    _buildNet() {
+        const card = tBox(true, 't-card');
+        const {header} = makeTelemetryHeader('IO & NET');
+        card.add_child(header);
+        const body = tBox(false, 't-net-body');
+        this._netDown = this._makeNetCell('Down', 't-metric-sm t-cyan', '#0BDAF7');
+        this._netUp = this._makeNetCell('Up', 't-metric-sm t-magenta', '#FF4B8B');
+        body.add_child(this._netDown.cell);
+        body.add_child(this._netUp.cell);
+        card.add_child(body);
+        this._container.add_child(card);
+    }
+
+    update(data) {
+        if (!data) {
+            this._cpuLoadValue.text = '…';
+            return;
+        }
+
+        this._cpuLoadValue.text = `${Math.round(data.cpu_pct ?? 0)}%`;
+        setBar(this._cpuBar, data.cpu_pct ?? 0);
+        this._ramValue.text = data.mem_text ?? 'N/A';
+        setBar(this._memBar, data.mem_pct ?? 0);
+        this._cpuFreqValue.text = data.cpu_freq ?? 'N/A';
+
+        const cpuTemp = data.cpu_temp ?? 'N/A';
+        this._cpuTempPill.text.text = formatCpuTemp(cpuTemp);
+        setTelemetryPillHot(this._cpuTempPill, tempIsHot(cpuTemp));
+
+        const gpus = data.gpus ?? [];
+        for (let i = 0; i < this._gpuBlocks.length; i++)
+            this._gpuBlocks[i].update(gpus[i]);
+
+        const mounts = data.mounts ?? [];
+        const nvme = data.nvme_temp ?? 'N/A';
+        for (let i = 0; i < this._mountBlocks.length; i++)
+            this._mountBlocks[i].update(mounts[i], nvme);
+
+        const down = data.net_down_bps ?? 0;
+        const up = data.net_up_bps ?? 0;
+        this._netDown.value.text = formatRate(down);
+        this._netUp.value.text = formatRate(up);
+        this._netDown.graph.addSample(down);
+        this._netUp.graph.addSample(up);
+    }
+}
+
 class WidgetPanel {
     constructor() {
         this._cfg = readJsonConfig();
+        this._theme = normalizeTheme(this._cfg.theme);
         this._barWidth = this._cfg.bar_width ?? 420;
         this._barHeight = this._cfg.bar_height ?? defaultBarHeight();
         this._userHidden = Boolean(this._cfg.user_hidden);
@@ -412,7 +972,9 @@ class WidgetPanel {
 
         this._container = new St.BoxLayout({
             vertical: true,
-            style_class: 'hw-monitor-widget',
+            style_class: this._theme === 'telemetry'
+                ? 'hw-monitor-widget telemetry'
+                : 'hw-monitor-widget',
             reactive: false,
             can_focus: false,
             track_hover: false,
@@ -514,6 +1076,16 @@ class WidgetPanel {
     }
 
     _buildUi() {
+        if (this._theme === 'telemetry') {
+            this._telemetry = new TelemetryUi(
+                this._container,
+                this._barWidth,
+                this._barHeight,
+                this._cfg,
+            );
+            return;
+        }
+
         const cpuTitle = this._cfg.cpu_title ?? 'CPU';
         const gpuTitles = this._cfg.gpu_titles ?? ['GPU 0'];
 
@@ -677,6 +1249,10 @@ class WidgetPanel {
 
     _refresh() {
         const data = this._readStats();
+        if (this._theme === 'telemetry') {
+            this._telemetry.update(data);
+            return GLib.SOURCE_CONTINUE;
+        }
         if (!data) {
             this._cpuLoadValue.text = '…';
             return GLib.SOURCE_CONTINUE;
