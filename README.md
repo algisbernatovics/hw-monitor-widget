@@ -54,7 +54,7 @@ GNOME extension            reads JSON, draws the corner panel
 hw-monitor-widget@userpowers.local
 ```
 
-`nvidia-query.sh` is a small wrapper around `nvidia-smi`. If the driver is missing it returns zeros and `N/A` instead of failing the collector.
+One batched `nvidia-smi` call per sample covers all GPUs. If `nvidia-smi` is missing or fails, the collector reports zeros and `N/A` instead of failing. The collector listens for logind's `PrepareForSleep` signal and pauses GPU sampling while the system suspends, so no `nvidia-smi` runs during the NVIDIA suspend/resume window.
 
 ## Requirements
 
@@ -77,7 +77,7 @@ bash scripts/install-hw-monitor-widget.sh
 The installer:
 
 1. Copies the extension into `~/.local/share/gnome-shell/extensions/hw-monitor-widget@userpowers.local`
-2. Copies the collector and `nvidia-query.sh` to `~/.local/lib/hw-monitor-widget/`
+2. Copies the collector and login helper to `~/.local/lib/hw-monitor-widget/`
 3. Enables the user service `hw-monitor-collect.service`
 4. Adds a login autostart that enables the extension
 5. Writes `~/.config/hw-monitor-widget/settings.json` only when that file does not already exist
@@ -154,7 +154,7 @@ gnome-extensions info hw-monitor-widget@userpowers.local
 | --- | --- |
 | No panel after install | Log out and back in. Confirm the UUID is enabled. |
 | Panel is up but values stay empty | `systemctl --user restart hw-monitor-collect.service` and read `stats.json`. |
-| GPU rows say N/A | Run `nvidia-smi`. Then `~/.local/lib/hw-monitor-widget/nvidia-query.sh 0 status`. |
+| GPU rows say N/A | Run `nvidia-smi` and check the driver. Then restart `hw-monitor-collect.service`. |
 | Disk row is 0% or N/A | The mount path in `settings.json` is wrong, or the disk was not mounted when the collector started. |
 | Extension reports an error | `journalctl --user -b \| rg hw-monitor`. Confirm the Shell major version is 49 or 50. |
 | Code change did not appear | Disable and enable the extension. `extension.js` reloads `widget.js` from the file mtime. |
@@ -164,8 +164,7 @@ gnome-extensions info hw-monitor-widget@userpowers.local
 | Path | Role |
 | --- | --- |
 | `extension/` | GNOME Shell extension |
-| `scripts/collect_daemon.py` | Stats writer |
-| `scripts/nvidia-query.sh` | Safe `nvidia-smi` wrapper |
+| `scripts/collect_daemon.py` | Stats writer (batched `nvidia-smi`, pauses for suspend) |
 | `scripts/install-hw-monitor-widget.sh` | Installer |
 | `scripts/enable-hw-monitor-widget.sh` | Login enable |
 | `systemd/hw-monitor-collect.service` | User service template |

@@ -16,7 +16,7 @@ install -m 644 "${ROOT}/extension/widget.js" "${EXT_DEST}/"
 install -m 644 "${ROOT}/extension/stylesheet.css" "${EXT_DEST}/"
 
 install -m 755 "${ROOT}/scripts/collect_daemon.py" "${LIB_DIR}/collect_daemon.py"
-install -m 755 "${ROOT}/scripts/nvidia-query.sh" "${LIB_DIR}/nvidia-query.sh"
+rm -f "${LIB_DIR}/nvidia-query.sh"
 install -m 755 "${ROOT}/scripts/enable-hw-monitor-widget.sh" "${LIB_DIR}/enable-hw-monitor-widget.sh"
 
 ZIP="/tmp/hw-monitor-widget-$$.zip"

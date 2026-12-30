@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -17,12 +19,64 @@ STATS_PATH = CACHE_DIR / "stats.json"
 STATE_CPU = Path("/run/user") / str(os.getuid()) / "hw-monitor-widget-cpu.json"
 STATE_NET = Path("/run/user") / str(os.getuid()) / "hw-monitor-widget-net.json"
 
+# Set while systemd-logind is preparing for sleep. Cleared after resume.
+SLEEPING = threading.Event()
+
+GPU_QUERY_FIELDS = (
+    "index",
+    "utilization.gpu",
+    "memory.used",
+    "memory.total",
+    "temperature.gpu",
+    "fan.speed",
+    "power.draw",
+)
+
 
 def run_cmd(cmd: list[str], timeout: float = 4.0) -> str:
     try:
         return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=timeout, text=True).strip()
     except (subprocess.SubprocessError, OSError):
         return ""
+
+
+class SleepWatcher(threading.Thread):
+    """Pause GPU sampling around logind suspend/resume via PrepareForSleep."""
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True, name="logind-sleep-watcher")
+        self._stop = threading.Event()
+        self.proc: subprocess.Popen[str] | None = None
+
+    def run(self) -> None:
+        try:
+            self.proc = subprocess.Popen(
+                [
+                    "dbus-monitor",
+                    "--system",
+                    "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+        except OSError:
+            return
+        if self.proc.stdout is None:
+            return
+        for line in self.proc.stdout:
+            if self._stop.is_set():
+                break
+            if "boolean true" in line:
+                SLEEPING.set()
+            elif "boolean false" in line:
+                SLEEPING.clear()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
 
 
 def first_net_interface() -> str:
@@ -47,7 +101,6 @@ def first_net_interface() -> str:
 
 def load_cfg() -> dict:
     defaults = {
-        "nvidia_query": str(Path.home() / ".local" / "lib" / "hw-monitor-widget" / "nvidia-query.sh"),
         "net_interface": "",
         "mounts": [
             {"path": "/", "label": "OS"},
@@ -112,8 +165,76 @@ def cpu_freq() -> str:
     return f"{mhz / 1000:.2f}GHz" if mhz else "N/A"
 
 
-def nvidia(cfg: dict, gpu: str, field: str) -> str:
-    return run_cmd([cfg["nvidia_query"], gpu, field]) or "N/A"
+def gpu_rows() -> dict[int, list[str]]:
+    """One nvidia-smi call for all GPUs; returns rows keyed by GPU index."""
+    raw = run_cmd(
+        [
+            "nvidia-smi",
+            f"--query-gpu={','.join(GPU_QUERY_FIELDS)}",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=2.0,
+    )
+    rows: dict[int, list[str]] = {}
+    for line in raw.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < len(GPU_QUERY_FIELDS):
+            continue
+        try:
+            idx = int(parts[0])
+        except ValueError:
+            continue
+        rows[idx] = parts[1:]
+    return rows
+
+
+def parse_float(value: str, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def nvidia_gpus(cfg: dict) -> tuple[bool, list[dict]]:
+    rows = gpu_rows()
+    if not rows:
+        return False, []
+    titles = cfg.get("gpu_titles") or ["GPU 0"]
+    if not isinstance(titles, list) or not titles:
+        titles = ["GPU 0"]
+    gpus = []
+    for idx, title in enumerate(titles):
+        name = str(title).replace("GPU ", "", 1) if str(title).startswith("GPU ") else str(title)
+        row = rows.get(idx)
+        if row is None:
+            gpus.append(
+                {
+                    "name": name,
+                    "load": 0.0,
+                    "vram": "0/0 MiB",
+                    "vram_pct": 0.0,
+                    "temp": "N/A",
+                    "fan": "N/A",
+                    "power": "N/A",
+                }
+            )
+            continue
+        util, used, total, temp, fan, power = row
+        used_mb = parse_float(used)
+        total_mb = parse_float(total)
+        vram_pct = round((used_mb / total_mb) * 100) if total_mb else 0.0
+        gpus.append(
+            {
+                "name": name,
+                "load": parse_float(util),
+                "vram": f"{int(used_mb)}/{int(total_mb)} MiB",
+                "vram_pct": float(vram_pct),
+                "temp": temp or "N/A",
+                "fan": fan or "N/A",
+                "power": power or "N/A",
+            }
+        )
+    return True, gpus
 
 
 def disk(mount: str) -> tuple[str, float]:
@@ -150,36 +271,7 @@ def collect_once(cfg: dict) -> dict:
 
     mem_txt, mem_pct = mem()
     sens = sensors()
-    gpu_ok = nvidia(cfg, "0", "status") == "ok"
-    gpus = []
-    if gpu_ok:
-        titles = cfg.get("gpu_titles") or ["GPU 0"]
-        if not isinstance(titles, list) or not titles:
-            titles = ["GPU 0"]
-        for idx, title in enumerate(titles):
-            name = title.replace("GPU ", "", 1) if str(title).startswith("GPU ") else str(title)
-            g = str(idx)
-            load_raw = nvidia(cfg, g, "utilization.gpu")
-            try:
-                load = float(load_raw or 0)
-            except ValueError:
-                load = 0.0
-            mempct_raw = nvidia(cfg, g, "mempct")
-            try:
-                mempct = float(mempct_raw or 0)
-            except ValueError:
-                mempct = 0.0
-            gpus.append(
-                {
-                    "name": name,
-                    "load": load,
-                    "vram": nvidia(cfg, g, "mempair"),
-                    "vram_pct": mempct,
-                    "temp": nvidia(cfg, g, "temperature.gpu"),
-                    "fan": nvidia(cfg, g, "fan.speed"),
-                    "power": nvidia(cfg, g, "power.draw"),
-                }
-            )
+    gpu_ok, gpus = nvidia_gpus(cfg)
 
     mounts_out = []
     for entry in cfg["mounts"]:
@@ -231,14 +323,30 @@ def main() -> int:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = STATS_PATH.with_suffix(".json.tmp")
 
+    watcher = SleepWatcher()
+    watcher.start()
+
+    def shutdown(_signum, _frame):
+        watcher.stop()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+
     while True:
-        try:
-            payload = collect_once(cfg)
-            tmp.write_text(json.dumps(payload), encoding="utf-8")
-            tmp.replace(STATS_PATH)
-        except Exception as exc:  # noqa: BLE001 — keep daemon alive
-            print(f"hw-monitor-widget collect error: {exc}", file=sys.stderr)
-        time.sleep(interval)
+        if not SLEEPING.is_set():
+            try:
+                payload = collect_once(cfg)
+                tmp.write_text(json.dumps(payload), encoding="utf-8")
+                tmp.replace(STATS_PATH)
+            except Exception as exc:  # noqa: BLE001 — keep daemon alive
+                print(f"hw-monitor-widget collect error: {exc}", file=sys.stderr)
+        # Sleep in short slices so PrepareForSleep(true) pauses sampling immediately.
+        deadline = time.monotonic() + interval
+        while time.monotonic() < deadline:
+            if SLEEPING.is_set():
+                break
+            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
 
 
 if __name__ == "__main__":
